@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"strings"
 
 	odraz "github.com/odrazdotxyz/odraz-go-sdk"
@@ -28,8 +29,42 @@ var ErrManifest = errors.New("archive: the drive's manifest cannot be read or is
 
 type object = map[string]json.RawMessage
 
-// check refuses a descriptor that could carry a credential.
-func (d TargetDescriptor) check() error {
+// NewTargetDescriptor spells a target the one way, so that every application and
+// device describes the same bucket with the same words: records name their
+// target, and another spelling would be another target. An empty endpoint means
+// AWS; one without a scheme means https. Scheme and host are lower-cased, the
+// default port and a trailing "/" dropped, and the prefix has no "/" at either
+// end. An endpoint with a path, user name, query or fragment is refused.
+func NewTargetDescriptor(endpoint, bucket, prefix string) (TargetDescriptor, error) {
+	d := TargetDescriptor{Bucket: strings.TrimSpace(bucket), Prefix: strings.Trim(strings.TrimSpace(prefix), "/")}
+	if d.Bucket == "" {
+		return TargetDescriptor{}, fmt.Errorf("archive: a target needs a bucket: %w", odraz.ErrInvalidPath)
+	}
+	endpoint = strings.TrimSpace(endpoint)
+	if endpoint == "" {
+		return d, nil
+	}
+	if !strings.Contains(endpoint, "://") {
+		endpoint = "https://" + endpoint
+	}
+	// No error repeats the endpoint: it may hold a credential.
+	bad := fmt.Errorf("archive: the endpoint must be http(s)://host[:port], without user name, key, path, query or fragment: %w", odraz.ErrInvalidPath)
+	if (TargetDescriptor{Endpoint: endpoint}).Check() != nil {
+		return TargetDescriptor{}, bad
+	}
+	u, err := url.Parse(endpoint)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || strings.Trim(u.Path, "/") != "" {
+		return TargetDescriptor{}, bad
+	}
+	host := strings.ToLower(u.Host)
+	port := map[string]string{"http": "80", "https": "443"}[u.Scheme]
+	host = strings.TrimSuffix(strings.TrimSuffix(host, ":"+port), ":")
+	d.Endpoint = u.Scheme + "://" + host
+	return d, nil
+}
+
+// Check refuses a descriptor that could carry a credential.
+func (d TargetDescriptor) Check() error {
 	// User info, a query or a fragment. The endpoint is not repeated here.
 	if strings.ContainsAny(d.Endpoint, "@?#") {
 		return fmt.Errorf("archive: the endpoint must not contain a user name, key, query or fragment: %w", odraz.ErrInvalidPath)
@@ -119,7 +154,7 @@ func ReadTarget(ctx context.Context, fs files.FS) (TargetDescriptor, bool, error
 	if !ok {
 		return d, false, nil
 	}
-	if json.Unmarshal(raw, &d) != nil || d.check() != nil {
+	if json.Unmarshal(raw, &d) != nil || d.Check() != nil {
 		return TargetDescriptor{}, false, ErrManifest
 	}
 	return d, true, nil
@@ -127,7 +162,7 @@ func ReadTarget(ctx context.Context, fs files.FS) (TargetDescriptor, bool, error
 
 // SetTarget records the drive's archive target in its manifest.
 func SetTarget(ctx context.Context, fs files.FS, d TargetDescriptor) error {
-	if err := d.check(); err != nil {
+	if err := d.Check(); err != nil {
 		return err
 	}
 	top, sections, err := readManifest(ctx, fs)

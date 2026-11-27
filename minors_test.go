@@ -12,7 +12,7 @@ import (
 	odraz "github.com/odrazdotxyz/odraz-go-sdk"
 
 	archive "github.com/odrazdotxyz/archive-companion"
-	"github.com/odrazdotxyz/archive-companion/internal/fakefs"
+	"github.com/odrazdotxyz/archive-companion/fakefs"
 )
 
 func TestRescanDoesNotOverwriteARecordWrittenMeanwhile(t *testing.T) {

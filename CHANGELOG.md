@@ -9,3 +9,5 @@
 - List, thumbnails, restore (never overwrites), permanent delete, rescan, and the target in the drive manifest.
 - The original is deleted only if unchanged on drives that can promise it (Nextcloud); a rescan overwrites nothing
   and does not record a file twice.
+- `NewTargetDescriptor`, `CheckTarget`, a `Browser` that lists without a target, and the `fakefs` package for the
+  tests of applications.

@@ -219,6 +219,9 @@ func roundTrip(t *testing.T, src files.FS) {
 		}
 		_ = src.Delete(c, folder, true)
 	})
+	if err := archive.CheckTarget(ctx, dst); err != nil {
+		t.Fatalf("check: %v", err)
+	}
 	a, err := archive.New(archive.Source{FS: src, DriveKey: fmt.Sprintf("it-%d", rand.Int63())}, archive.Target{FS: dst, Descriptor: desc}, archive.Options{})
 	if err != nil {
 		t.Fatal(err)

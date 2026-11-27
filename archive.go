@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"io"
 	"path"
-	"sync"
 	"time"
 
 	odraz "github.com/odrazdotxyz/odraz-go-sdk"
@@ -73,31 +72,29 @@ type ArchiveInput struct {
 // take turns within a process, Rescan included; an application running in several
 // processes, or on several devices, must not run these on the same file at once.
 type Archive struct {
-	src   Source
-	dst   Target
-	store files.ObjectStore
-	opts  Options
-
-	mu    sync.Mutex
-	cache map[string]cached // drive records already read, by file name
+	*Browser // List and Thumbnail, which need no target
+	dst      Target
+	store    files.ObjectStore
+	opts     Options
 }
 
 // New returns the archive of src in dst.
 func New(src Source, dst Target, opts Options) (*Archive, error) {
-	if !driveKeyRE.MatchString(src.DriveKey) {
-		return nil, fmt.Errorf("%w: drive key %q", ErrBadRecord, src.DriveKey)
+	browser, err := NewBrowser(src)
+	if err != nil {
+		return nil, err
 	}
 	store, ok := dst.FS.(files.ObjectStore)
 	if !ok {
 		return nil, fmt.Errorf("archive: the target cannot verify and purge objects: %w", odraz.ErrUnsupported)
 	}
-	if err := dst.Descriptor.check(); err != nil {
+	if err := dst.Descriptor.Check(); err != nil {
 		return nil, err
 	}
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
-	return &Archive{src: src, dst: dst, store: store, opts: opts, cache: map[string]cached{}}, nil
+	return &Archive{Browser: browser, dst: dst, store: store, opts: opts}, nil
 }
 
 func (a *Archive) writable() error {

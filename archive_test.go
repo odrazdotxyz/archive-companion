@@ -18,7 +18,7 @@ import (
 	"github.com/odrazdotxyz/odraz-go-sdk/files"
 
 	archive "github.com/odrazdotxyz/archive-companion"
-	"github.com/odrazdotxyz/archive-companion/internal/fakefs"
+	"github.com/odrazdotxyz/archive-companion/fakefs"
 )
 
 var ctx = context.Background()

@@ -1,6 +1,7 @@
-// Package fakefs is an in-memory drive and object store for tests: it behaves
-// like the S3 adapter where that matters (parents must exist, a source must have
-// the declared size) and can fail, change or damage things on demand.
+// Package fakefs is an in-memory drive and object store for the tests of this
+// library and of applications that use it: it behaves like the S3 adapter where
+// that matters (parents must exist, a source must have the declared size) and
+// can fail, change or damage things on demand.
 package fakefs
 
 import (

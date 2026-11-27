@@ -9,7 +9,7 @@ import (
 	odraz "github.com/odrazdotxyz/odraz-go-sdk"
 
 	archive "github.com/odrazdotxyz/archive-companion"
-	"github.com/odrazdotxyz/archive-companion/internal/fakefs"
+	"github.com/odrazdotxyz/archive-companion/fakefs"
 )
 
 // lost drops the drive record and thumbnail, as when a server is rebuilt.

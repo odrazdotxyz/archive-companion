@@ -7,6 +7,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	odraz "github.com/odrazdotxyz/odraz-go-sdk"
@@ -28,6 +29,23 @@ func fileVersion(e files.Entry) string {
 	return e.ETag + "|" + e.ModTime.UTC().Format(time.RFC3339Nano)
 }
 
+// Browser reads what is archived from a drive: the records and thumbnails are
+// there, so it needs no target. It remembers the records it has read.
+type Browser struct {
+	src Source
+
+	mu    sync.Mutex
+	cache map[string]cached // drive records already read, by file name
+}
+
+// NewBrowser returns the browser of the drive src.
+func NewBrowser(src Source) (*Browser, error) {
+	if !driveKeyRE.MatchString(src.DriveKey) {
+		return nil, fmt.Errorf("%w: drive key %q", ErrBadRecord, src.DriveKey)
+	}
+	return &Browser{src: src, cache: map[string]cached{}}, nil
+}
+
 func (r Record) when() time.Time {
 	if r.TakenAt != nil {
 		return *r.TakenAt
@@ -38,7 +56,7 @@ func (r Record) when() time.Time {
 // records reads the drive records, newest first. Records already read and not
 // changed since are not read again. A file that is not a valid record is a
 // Problem; failing to read is an error.
-func (a *Archive) records(ctx context.Context) ([]Record, []Problem, error) {
+func (a *Browser) records(ctx context.Context) ([]Record, []Problem, error) {
 	entries, err := a.src.FS.List(ctx, Dir)
 	if errors.Is(err, odraz.ErrNotFound) {
 		return nil, nil, nil
@@ -85,7 +103,7 @@ func (a *Archive) records(ctx context.Context) ([]Record, []Problem, error) {
 }
 
 // readSmall reads a record file, up to a little more than a record may be.
-func (a *Archive) readSmall(ctx context.Context, fs files.FS, p string) ([]byte, error) {
+func (a *Browser) readSmall(ctx context.Context, fs files.FS, p string) ([]byte, error) {
 	rc, err := fs.Read(ctx, p, 0, -1)
 	if err != nil {
 		return nil, err
@@ -97,10 +115,10 @@ func (a *Archive) readSmall(ctx context.Context, fs files.FS, p string) ([]byte,
 // List returns the archived items of the drive, newest first (by the date the
 // picture was taken, else the file's). Records that cannot be used are returned
 // as problems.
-func (a *Archive) List(ctx context.Context) ([]Record, []Problem, error) { return a.records(ctx) }
+func (a *Browser) List(ctx context.Context) ([]Record, []Problem, error) { return a.records(ctx) }
 
 // Thumbnail returns the thumbnail (a JPEG) of the item id.
-func (a *Archive) Thumbnail(ctx context.Context, id string) (io.ReadCloser, error) {
+func (a *Browser) Thumbnail(ctx context.Context, id string) (io.ReadCloser, error) {
 	if !validID(id) {
 		return nil, fmt.Errorf("%w: id %q", ErrBadRecord, id)
 	}
@@ -148,7 +166,7 @@ func (a *Archive) load(ctx context.Context, id string) (Record, error) {
 		return Record{}, fmt.Errorf("%w: the record of %s describes %s", ErrBadRecord, id, rec.ID)
 	}
 	if rec.Target.TargetDescriptor != a.dst.Descriptor {
-		if rec.Target.check() != nil { // it may hold a credential: not repeated
+		if rec.Target.Check() != nil { // it may hold a credential: not repeated
 			return Record{}, ErrWrongTarget
 		}
 		return Record{}, fmt.Errorf("%w: %s, bucket %s", ErrWrongTarget, rec.Target.Endpoint, rec.Target.Bucket)
