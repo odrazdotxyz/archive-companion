@@ -56,10 +56,7 @@ func NewTargetDescriptor(endpoint, bucket, prefix string) (TargetDescriptor, err
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || strings.Trim(u.Path, "/") != "" {
 		return TargetDescriptor{}, bad
 	}
-	host := strings.ToLower(u.Host)
-	port := map[string]string{"http": "80", "https": "443"}[u.Scheme]
-	host = strings.TrimSuffix(strings.TrimSuffix(host, ":"+port), ":")
-	d.Endpoint = u.Scheme + "://" + host
+	d.Endpoint = u.Scheme + "://" + hostOf(u.Scheme, u.Host)
 	return d, nil
 }
 

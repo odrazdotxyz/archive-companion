@@ -50,3 +50,7 @@ func BucketRecordPath(driveKey, id string) string {
 
 // itemFolderOf is the folder of an object key.
 func itemFolderOf(key string) string { return path.Dir(key) }
+
+// ValidID reports whether id is the id of an archived item: a ULID in its
+// canonical spelling.
+func ValidID(id string) bool { return validID(id) }

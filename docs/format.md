@@ -11,7 +11,8 @@ target:  /odraz/<drive-key>/<ID>/<file name>     the original, unchanged
 ```
 
 `<ID>` is a ULID. `<drive-key>` (a-z, 0-9, `-`, at most 64) is chosen by the application and must be the same on
-every device for the same drive.
+every device for the same drive. `DriveKey` derives it from the server's URL (scheme and host in lower case,
+without the default port), the account and the drive.
 
 A target is spelled one way by every application (`NewTargetDescriptor`): `http(s)://host[:port]` in lower case
 without the default port (empty for AWS), the bucket, and the prefix without `/` at either end. `CheckTarget` writes,

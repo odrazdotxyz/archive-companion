@@ -11,3 +11,4 @@
   and does not record a file twice.
 - `NewTargetDescriptor`, `CheckTarget`, a `Browser` that lists without a target, and the `fakefs` package for the
   tests of applications.
+- `ValidID`. `DriveKey` ignores a default port (keys of URLs written with `:443` or `:80` differ from earlier builds).

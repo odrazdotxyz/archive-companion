@@ -17,8 +17,17 @@ import (
 func DriveKey(server, account, drive string) string {
 	if u, err := url.Parse(server); err == nil && u.Host != "" {
 		// Scheme and host are not case-sensitive; the path is.
-		server = strings.ToLower(u.Scheme) + "://" + strings.ToLower(u.Host) + strings.TrimRight(u.Path, "/")
+		scheme := strings.ToLower(u.Scheme)
+		server = scheme + "://" + hostOf(scheme, u.Host) + strings.TrimRight(u.Path, "/")
 	}
 	sum := sha256.Sum256([]byte(server + "\x00" + account + "\x00" + drive))
 	return hex.EncodeToString(sum[:16])
+}
+
+// hostOf spells the host[:port] of a URL the one way: lower-case, without the
+// scheme's default port.
+func hostOf(scheme, host string) string {
+	host = strings.ToLower(host)
+	port := map[string]string{"http": "80", "https": "443"}[scheme]
+	return strings.TrimSuffix(strings.TrimSuffix(host, ":"+port), ":")
 }
