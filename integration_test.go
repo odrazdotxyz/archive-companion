@@ -14,10 +14,12 @@ import (
 	"image/color"
 	"image/jpeg"
 	"io"
+	"maps"
 	"math/rand"
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	odraz "github.com/odrazdotxyz/odraz-go-sdk"
 	"github.com/odrazdotxyz/odraz-go-sdk/accounts"
@@ -98,8 +100,9 @@ func TestArchiveFromNextcloud(t *testing.T) {
 	roundTrip(t, src)
 	// docs/format.md promises that this drive deletes only what is unchanged: a
 	// fall back to a plain delete would pass everything else here.
-	if len(src.answers) != 3 || errors.Join(src.answers...) != nil {
-		t.Fatalf("conditional deletes of three originals: %v", src.answers)
+	// Three files archived, and one of them again after its restore.
+	if len(src.answers) != 4 || errors.Join(src.answers...) != nil {
+		t.Fatalf("conditional deletes of four originals: %v", src.answers)
 	}
 	lateEdit(t, src)
 }
@@ -294,6 +297,89 @@ func roundTrip(t *testing.T, src files.FS) {
 	}
 	if list, _, _ := a.List(ctx); len(list) != 2 {
 		t.Fatalf("listed: %d", len(list))
+	}
+
+	// Restored files are noted and the copies stay. A server may still change a
+	// file after the upload: the note must hold after that.
+	clip := folder + "/clip.mp4"
+	time.Sleep(5 * time.Second)
+	onDrive := func() map[string]string {
+		t.Helper()
+		list, _, err := a.List(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, problems := a.OnDrive(ctx, list)
+		if len(problems) != 0 {
+			t.Fatalf("on the drive: %v", problems)
+		}
+		return got
+	}
+	want := map[string]string{records[photo].ID: photo, records[clip].ID: clip}
+	if got := onDrive(); !maps.Equal(got, want) {
+		list, _, _ := a.List(ctx)
+		for _, r := range list {
+			st, err := src.Stat(ctx, r.OriginalPath)
+			t.Logf("note %+v, file %+v %v", r.Restored, st, err)
+		}
+		t.Fatalf("on the drive: %v, want %v", got, want)
+	}
+	driveKey := strings.Split(records[photo].Target.Key, "/")[2]
+	for _, p := range []string{photo, clip} {
+		content(t, dst, records[p].Target.Key)
+		content(t, dst, archive.BucketThumbPath(driveKey, records[p].ID))
+	}
+
+	// Archived again without being changed: the same item.
+	again, err := a.Archive(ctx, photo, archive.ArchiveInput{})
+	if err != nil || again.ID != records[photo].ID {
+		t.Fatalf("archive again: %s %v", again.ID, err)
+	}
+	gone(t, src, photo)
+	if got := onDrive(); got[again.ID] != "" {
+		t.Fatalf("still on the drive: %v", got)
+	}
+
+	// A lost record and thumbnail come back, the thumbnail from the target.
+	for _, p := range []string{archive.RecordPath(again.ID), archive.ThumbPath(again.ID)} {
+		if err := src.Delete(ctx, p, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	res, err = a.Rescan(ctx)
+	if err != nil || len(res.Rebuilt) != 1 || res.Rebuilt[0].ID != again.ID || res.Rebuilt[0].Thumb.Placeholder {
+		t.Fatalf("rescan with a thumbnail: %+v %v", res, err)
+	}
+
+	// An edited file ends the note, and a delete that expects it refuses.
+	edited := []byte("edited on the server")
+	if err := src.Write(ctx, clip, bytes.NewReader(edited), files.WriteOptions{Size: int64(len(edited)), Overwrite: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got := onDrive(); len(got) != 0 {
+		t.Fatalf("after the edit: %v", got)
+	}
+	id := records[clip].ID
+	if err := a.Delete(ctx, id, archive.DeleteInput{KeepsFile: true}); !errors.Is(err, archive.ErrFileGone) {
+		t.Fatalf("delete: %v", err)
+	}
+	if err := a.Delete(ctx, id, archive.DeleteInput{}); err != nil {
+		t.Fatal(err)
+	}
+	gone(t, dst, records[clip].Target.Key)
+	if !bytes.Equal(content(t, src, clip), edited) {
+		t.Fatal("the file on the drive was touched")
+	}
+
+	// And one whose file stays.
+	if _, err := a.Restore(ctx, again.ID, archive.RestoreInput{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Delete(ctx, again.ID, archive.DeleteInput{KeepsFile: true}); err != nil {
+		t.Fatalf("delete keeping the file: %v", err)
+	}
+	if !bytes.Equal(content(t, src, photo), data[photo]) {
+		t.Fatal("the restored photo differs")
 	}
 
 	// The manifest, if the drive has none of its own.
