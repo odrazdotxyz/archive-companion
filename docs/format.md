@@ -8,6 +8,7 @@ drive:   /.odraz/archive/photos/<ID>.json        record: the source of truth for
          /.odraz/manifest.json                   sections.archive: {endpoint, bucket, prefix}
 target:  /odraz/<drive-key>/<ID>/<file name>     the original, unchanged
          /odraz/<drive-key>/records/<ID>.json    copy of the record
+         /odraz/<drive-key>/records/<ID>.jpg     copy of the thumbnail, if it could be stored
 ```
 
 `<ID>` is a ULID. `<drive-key>` (a-z, 0-9, `-`, at most 64) is chosen by the application and must be the same on
@@ -36,7 +37,8 @@ descriptor is refused when connecting and in the manifest, and a record naming o
 1. The file is streamed to the target once, while its SHA-256 and the target's check are computed.
 2. The copy is verified: by the target's checksum (no download), or by reading it back if that cannot decide or if
    `VerifyDownload` is set. The record copy is verified the same way.
-3. The thumbnail and the drive record are written, the record last.
+3. The thumbnail is copied to the target (a failure here does not fail the item), then the thumbnail and the drive
+   record are written to the drive, the record last.
 4. The file is looked at again. Changed: everything is undone and the file stays. Gone: the archive is kept.
    Unchanged: it is deleted, on condition that it is still unchanged where the drive can promise that (see Limits).
    A refused delete counts as changed. When a later run is finishing an earlier one, a changed file stays and so
@@ -52,7 +54,8 @@ Running `Archive` again after a failure finishes the job.
 - **Rescan** recreates missing drive records from the target's copies, only for items whose original is complete in the
   target and absent from the drive. A copy of a file that a drive record already has (same checksum, size and
   original path) is not recorded a second time: it is reported as "already archived as <ID>"; of several copies
-  without a record the newest is taken. Everything else is reported as an orphan. No original is downloaded. Nothing on
+  without a record the newest is taken. Everything else is reported as an orphan. No original is downloaded: the thumbnail is the target's copy if that is a picture
+  of at most 1 MiB, else a placeholder. Nothing on
   the drive is overwritten: a thumbnail left there is kept, and a record that cannot be used is reported as a
   problem and left alone.
 

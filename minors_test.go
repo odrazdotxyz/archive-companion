@@ -58,6 +58,10 @@ func TestRescanKeepsALeftoverThumbnail(t *testing.T) {
 func TestRescanKnowsItsLeftoverPlaceholder(t *testing.T) {
 	r, rec := archived(t)
 	lost(t, r, rec.ID)
+	// Without a thumbnail in the target the rebuild uses a placeholder.
+	if err := r.dst.Delete(ctx, archive.BucketThumbPath(dk, rec.ID), false); err != nil {
+		t.Fatal(err)
+	}
 	r.src.Before = func(op, p string) error {
 		if op == "write" && p == archive.RecordPath(rec.ID) {
 			return errors.New("the write failed")

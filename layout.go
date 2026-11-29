@@ -10,7 +10,7 @@ import (
 
 // Where the archive keeps things. On the source drive: a record and a thumbnail
 // per item under Dir. In the target: the original in a folder of its own, and a
-// copy of the record under records/, so the target explains itself.
+// copy of the record and thumbnail under records/, so the target explains itself.
 const (
 	reserved = "/.odraz"
 	// Dir is the folder of the records and thumbnails on the source drive.
@@ -46,6 +46,12 @@ func ObjectKey(driveKey, id, name string) string { return itemFolder(driveKey, i
 // BucketRecordPath is the target's copy of the record of item id.
 func BucketRecordPath(driveKey, id string) string {
 	return bucketRecordDir(driveKey) + "/" + id + ".json"
+}
+
+// BucketThumbPath is the target's copy of the thumbnail of item id, beside its
+// record, so that Rescan can bring it back.
+func BucketThumbPath(driveKey, id string) string {
+	return bucketRecordDir(driveKey) + "/" + id + ".jpg"
 }
 
 // itemFolderOf is the folder of an object key.

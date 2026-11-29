@@ -119,7 +119,7 @@ func TestArchiveMovesFileAndWritesDriveRecordLast(t *testing.T) {
 	if !bytes.Equal(r.dst.Data(archive.BucketRecordPath(dk, rec.ID)), r.src.Data(archive.RecordPath(rec.ID))) {
 		t.Error("the bucket record differs from the drive record")
 	}
-	// Order across both: object, its verification, bucket record, thumbnail, drive record, delete.
+	// Order across both: object, its verification, bucket record, thumbnails, drive record, delete.
 	var order []string
 	note := func(fs string) func(op, p string) error {
 		return func(op, p string) error {
@@ -138,6 +138,7 @@ func TestArchiveMovesFileAndWritesDriveRecordLast(t *testing.T) {
 	brec := archive.BucketRecordPath(dk, rec2.ID)
 	want := []string{
 		"dst write " + rec2.Target.Key, "dst verify " + rec2.Target.Key, "dst write " + brec, "dst verify " + brec,
+		"dst write " + archive.BucketThumbPath(dk, rec2.ID),
 		"src write " + archive.ThumbPath(rec2.ID), "src write " + archive.RecordPath(rec2.ID), "src deletematch " + photoPath,
 	}
 	if !slices.Equal(order, want) {

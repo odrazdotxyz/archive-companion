@@ -197,8 +197,33 @@ func (a *Archive) stands(ctx context.Context, r Record) (bool, error) {
 	return err == nil && !obj.IsDir && obj.Size == r.Size, err
 }
 
-// createDriveRecord writes a rebuilt record with a placeholder thumbnail,
-// replacing nothing: a thumbnail that is already there stays, and a record that
+// storedThumbLimit bounds what is read of a thumbnail in the target.
+const storedThumbLimit = 1 << 20
+
+// rebuiltThumb is the thumbnail kept in the target, if it is a usable picture,
+// else a placeholder. What is in the target is not trusted.
+func (a *Archive) rebuiltThumb(ctx context.Context, r Record) (media.Image, error) {
+	placeholder := media.Placeholder(media.KindOf(path.Base(r.OriginalPath), r.Mime))
+	rc, err := a.dst.FS.Read(ctx, BucketThumbPath(a.src.DriveKey, r.ID), 0, -1)
+	if err != nil {
+		return placeholder, ctx.Err()
+	}
+	defer rc.Close()
+	data, err := io.ReadAll(io.LimitReader(rc, storedThumbLimit+1))
+	if err != nil || len(data) > storedThumbLimit {
+		return placeholder, ctx.Err()
+	}
+	img, err := media.Normalize(data)
+	if err != nil {
+		return placeholder, nil
+	}
+	// A stored placeholder stays marked as one.
+	img.Placeholder = r.Thumb.Placeholder
+	return img, nil
+}
+
+// createDriveRecord writes a rebuilt record and its thumbnail, replacing
+// nothing: a thumbnail that is already there stays, and a record that
 // is already there is odraz.ErrExists.
 func (a *Archive) createDriveRecord(ctx context.Context, r *Record) error {
 	if err := a.src.FS.Mkdir(ctx, Dir); err != nil {
@@ -207,18 +232,29 @@ func (a *Archive) createDriveRecord(ctx context.Context, r *Record) error {
 	create := func(p string, data []byte) error {
 		return a.src.FS.Write(ctx, p, bytes.NewReader(data), files.WriteOptions{Size: int64(len(data))})
 	}
-	placeholder := media.Placeholder(media.KindOf(path.Base(r.OriginalPath), r.Mime))
-	ours := Thumb{File: r.ID + ".jpg", W: placeholder.W, H: placeholder.H, Placeholder: true}
-	err := create(ThumbPath(r.ID), placeholder.JPEG)
+	img, err := a.rebuiltThumb(ctx, *r)
+	if err != nil {
+		return err
+	}
+	thumbOf := func(i media.Image) Thumb {
+		return Thumb{File: r.ID + ".jpg", W: i.W, H: i.H, Placeholder: i.Placeholder}
+	}
+	ours := thumbOf(img)
+	err = create(ThumbPath(r.ID), img.JPEG)
 	switch {
 	case errors.Is(err, odraz.ErrExists):
-		same, err := a.holds(ctx, ThumbPath(r.ID), placeholder.JPEG)
-		if err != nil {
-			return err
+		// One that is there stays. If it is one of ours it is described as
+		// such; else it is the one the record from the target describes.
+		for _, i := range []media.Image{img, media.Placeholder(media.KindOf(path.Base(r.OriginalPath), r.Mime))} {
+			same, err := a.holds(ctx, ThumbPath(r.ID), i.JPEG)
+			if err != nil {
+				return err
+			}
+			if same {
+				r.Thumb = thumbOf(i)
+				break
+			}
 		}
-		if same {
-			r.Thumb = ours
-		} // else it is the one the record from the target describes
 	case err != nil:
 		return err
 	default:

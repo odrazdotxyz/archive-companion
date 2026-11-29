@@ -9,6 +9,7 @@ drive:   /.odraz/archive/photos/<ID>.json   the record (source of truth for the 
          /.odraz/archive/photos/<ID>.jpg    the thumbnail
 target:  /odraz/<drive-key>/<ID>/<file>     the original
          /odraz/<drive-key>/records/<ID>.json   a copy of the record, so the target explains itself
+         /odraz/<drive-key>/records/<ID>.jpg    a copy of the thumbnail, for rebuilding
 ```
 
 ## Use

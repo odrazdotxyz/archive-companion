@@ -40,5 +40,8 @@ func (a *Archive) purgeCopy(ctx context.Context, rec Record) error {
 	if err := a.store.Purge(ctx, itemFolder(a.src.DriveKey, rec.ID)); err != nil && !errors.Is(err, odraz.ErrNotEmpty) {
 		return err
 	}
+	if err := a.store.Purge(ctx, BucketThumbPath(a.src.DriveKey, rec.ID)); err != nil {
+		return err
+	}
 	return a.store.Purge(ctx, BucketRecordPath(a.src.DriveKey, rec.ID))
 }

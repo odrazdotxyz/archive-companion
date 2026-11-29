@@ -193,6 +193,7 @@ func (a *Archive) Archive(ctx context.Context, p string, in ArchiveInput) (Recor
 		undoTarget()
 		return none, err
 	}
+	a.writeBucketThumb(ctx, id, thumb.JPEG)
 	if err := a.writeDriveRecord(ctx, id, thumb.JPEG, data); err != nil {
 		// The write may have happened although it reported failure. The copy in
 		// the target goes only once the record is certainly not there.
@@ -326,6 +327,7 @@ func (a *Archive) offeredThumbnail(ctx context.Context, p string, offered []byte
 // purgeItem removes what the archive keeps in the target for an item, best
 // effort: what stays is reported by Rescan.
 func (a *Archive) purgeItem(ctx context.Context, id, key string) {
+	_ = a.store.Purge(ctx, BucketThumbPath(a.src.DriveKey, id))
 	_ = a.store.Purge(ctx, BucketRecordPath(a.src.DriveKey, id))
 	if a.store.Purge(ctx, key) == nil {
 		_ = a.store.Purge(ctx, itemFolder(a.src.DriveKey, id))
@@ -343,6 +345,13 @@ func (a *Archive) writeBucketRecord(ctx context.Context, id string, data []byte)
 		return err
 	}
 	return a.mustVerify(ctx, check, p, hashBytes(data), int64(len(data)))
+}
+
+// writeBucketThumb keeps the thumbnail in the target too. The item is archived
+// whether this works or not: without it, Rescan uses a placeholder.
+func (a *Archive) writeBucketThumb(ctx context.Context, id string, thumb []byte) {
+	_ = a.dst.FS.Write(ctx, BucketThumbPath(a.src.DriveKey, id), bytes.NewReader(thumb),
+		files.WriteOptions{Size: int64(len(thumb)), Overwrite: true})
 }
 
 func (a *Archive) writeDriveRecord(ctx context.Context, id string, thumb, record []byte) error {
