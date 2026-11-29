@@ -1,7 +1,7 @@
 #!/bin/sh
 # Starts the test servers (state on tmpfs) and prints the variables of the integration test.
-#   eval "$(testenv/seed.sh)"          # all three
-#   eval "$(testenv/seed.sh minio)"    # only the object store (what CI runs)
+#   eval "$(testenv/seed.sh)"          # all three (what CI runs)
+#   eval "$(testenv/seed.sh minio)"    # only the object store
 set -e
 cd "$(dirname "$0")"
 services=${*:-"minio opencloud nextcloud"}

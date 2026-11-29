@@ -17,9 +17,10 @@ jobs:
       - run: go test -race -count=1 ./...
       - name: govulncheck
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
-      # source and target are both S3 drives here, so no cloud server is needed
-      - name: integration test against MinIO
+      # throwaway servers on the runner; the target is MinIO, the sources are all three
+      - name: integration tests against OpenCloud, Nextcloud and MinIO
+        timeout-minutes: 15
         run: |
-          vars=$(testenv/seed.sh minio)
+          vars=$(testenv/seed.sh)
           eval "$vars"
-          go test -tags integration -race -count=1 -v -run 'TestArchiveFrom' ./
+          go test -tags integration -race -count=1 -v ./
