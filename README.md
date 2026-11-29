@@ -24,7 +24,7 @@ rec, err := a.Archive(ctx, "/Pictures/IMG_1.jpg", archive.ArchiveInput{Thumbnail
 items, problems, err := a.List(ctx)
 res, err := a.Restore(ctx, rec.ID, archive.RestoreInput{}) // the copy in the target stays, as a backup
 onDrive, problems := a.OnDrive(ctx, items)              // which restored files are still there
-err = a.Delete(ctx, rec.ID)                               // permanent
+err = a.Delete(ctx, rec.ID, archive.DeleteInput{})       // permanent
 found, err := a.Rescan(ctx)
 err = archive.SetTarget(ctx, drive, descriptor)           // remembered on the drive, without credentials
 ```

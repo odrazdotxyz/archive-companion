@@ -251,54 +251,88 @@ func (a *Archive) deleteOriginal(ctx context.Context, p string, st files.Entry) 
 	return err
 }
 
-// resume finishes an earlier run that recorded the file but did not remove it.
-// done is false if there is nothing to finish.
+// resume finishes an earlier run that recorded the file but did not remove it,
+// or removes a restored file whose copy is still in the target. done is false if
+// there is nothing to finish.
 func (a *Archive) resume(ctx context.Context, p string, st files.Entry, progress func(Stage, int64, int64)) (Record, bool, error) {
 	records, _, err := a.records(ctx)
 	if err != nil {
 		return Record{}, false, err
 	}
 	for _, rec := range records { // newest first
-		if rec.OriginalPath != p || rec.Size != st.Size || rec.Target.TargetDescriptor != a.dst.Descriptor {
+		if !a.about(rec, p, st) {
 			continue
 		}
-		progress(Verifying, 0, rec.Size)
-		check := a.store.NewCheck(rec.Size)
-		sum, n, err := hashFile(ctx, a.src.FS, p, check)
-		if err != nil {
-			return Record{}, false, err
+		rec, done, err := a.resumeItem(ctx, rec.ID, p, st, progress)
+		if done || err != nil {
+			return rec, done, err
 		}
-		if sum != rec.SHA256 || n != rec.Size {
-			continue
-		}
-		ok, err := a.verify(ctx, check, rec.Target.Key, rec.SHA256, rec.Size)
-		if err != nil {
-			return Record{}, false, err
-		}
-		if !ok {
-			continue // the copy is damaged or gone: archive the file again
-		}
-		now, err := a.src.FS.Stat(ctx, p)
-		if err != nil {
-			return Record{}, false, err
-		}
-		if !unchanged(st, now) {
-			return Record{}, false, fmt.Errorf("%w: %s", ErrSourceChanged, p)
-		}
-		progress(Removing, 0, 0)
-		// The record is why the file may go: it must still be there (another
-		// device may have restored or deleted the item meanwhile).
-		if _, err := a.src.FS.Stat(ctx, RecordPath(rec.ID)); err != nil {
-			return Record{}, false, fmt.Errorf("%w: its record went away: %w", ErrSourceChanged, err)
-		}
-		if err := a.deleteOriginal(ctx, p, st); errors.Is(err, odraz.ErrChanged) {
-			return Record{}, false, fmt.Errorf("%w: %s", ErrSourceChanged, p)
-		} else if err != nil {
-			return Record{}, false, err
-		}
-		return rec, true, nil
 	}
 	return Record{}, false, nil
+}
+
+// about reports whether rec may be the record of the file at p, in this target.
+func (a *Archive) about(rec Record, p string, st files.Entry) bool {
+	atPath := rec.OriginalPath == p || (rec.Restored != nil && rec.Restored.Path == p)
+	return atPath && rec.Size == st.Size && rec.Target.TargetDescriptor == a.dst.Descriptor
+}
+
+// resumeItem is resume for one record, with the item locked: it may not be
+// deleted or restored while the file is removed on the strength of its copy.
+func (a *Archive) resumeItem(ctx context.Context, id, p string, st files.Entry, progress func(Stage, int64, int64)) (Record, bool, error) {
+	unlock, err := a.lockID(ctx, id)
+	if err != nil {
+		return Record{}, false, err
+	}
+	defer unlock()
+	rec, err := a.load(ctx, id) // again, now that nothing else works on the item
+	switch {
+	case errors.Is(err, odraz.ErrNotFound):
+		return Record{}, false, nil
+	case err != nil:
+		return Record{}, false, err
+	case !a.about(rec, p, st):
+		return Record{}, false, nil
+	}
+	progress(Verifying, 0, rec.Size)
+	check := a.store.NewCheck(rec.Size)
+	sum, n, err := hashFile(ctx, a.src.FS, p, check)
+	if err != nil {
+		return Record{}, false, err
+	}
+	if sum != rec.SHA256 || n != rec.Size {
+		return Record{}, false, nil
+	}
+	ok, err := a.verify(ctx, check, rec.Target.Key, rec.SHA256, rec.Size)
+	if err != nil || !ok {
+		return Record{}, false, err // not ok: the copy is damaged or gone, archive the file again
+	}
+	now, err := a.src.FS.Stat(ctx, p)
+	if err != nil {
+		return Record{}, false, err
+	}
+	if !unchanged(st, now) {
+		return Record{}, false, fmt.Errorf("%w: %s", ErrSourceChanged, p)
+	}
+	progress(Removing, 0, 0)
+	// The record is why the file may go: it must still be there (another
+	// device may have deleted the item meanwhile).
+	if _, err := a.src.FS.Stat(ctx, RecordPath(rec.ID)); err != nil {
+		return Record{}, false, fmt.Errorf("%w: its record went away: %w", ErrSourceChanged, err)
+	}
+	if err := a.deleteOriginal(ctx, p, st); errors.Is(err, odraz.ErrChanged) {
+		return Record{}, false, fmt.Errorf("%w: %s", ErrSourceChanged, p)
+	} else if err != nil {
+		return Record{}, false, err
+	}
+	if rec.Restored != nil && rec.Restored.Path == p {
+		rec.Restored = nil
+		// Best effort: a note about a file that is gone counts for nothing.
+		if _, err := a.src.FS.Stat(ctx, RecordPath(rec.ID)); err == nil {
+			_ = a.writeNote(ctx, rec)
+		}
+	}
+	return rec, true, nil
 }
 
 // offeredThumbnail is the caller's image or the server's preview, if usable.

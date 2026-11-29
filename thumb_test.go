@@ -102,7 +102,7 @@ func TestRescanUsesThePlaceholderWithoutAUsableThumbnail(t *testing.T) {
 
 func TestDeletePurgesTheStoredThumbnail(t *testing.T) {
 	r, rec := archived(t)
-	if err := r.a.Delete(ctx, rec.ID); err != nil || r.dst.Has(archive.BucketThumbPath(dk, rec.ID)) {
+	if err := r.a.Delete(ctx, rec.ID, archive.DeleteInput{}); err != nil || r.dst.Has(archive.BucketThumbPath(dk, rec.ID)) {
 		t.Fatal(err, r.dst.Files())
 	}
 	r = newRig(t, archive.VerifyChecksum)

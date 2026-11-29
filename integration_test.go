@@ -275,7 +275,7 @@ func roundTrip(t *testing.T, src files.FS) {
 
 	// Permanent delete.
 	del := records[folder+"/delete-me.jpg"]
-	if err := a.Delete(ctx, del.ID); err != nil {
+	if err := a.Delete(ctx, del.ID, archive.DeleteInput{}); err != nil {
 		t.Fatal(err)
 	}
 	gone(t, dst, del.Target.Key)

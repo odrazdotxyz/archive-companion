@@ -206,7 +206,7 @@ func TestWrongTarget(t *testing.T) {
 	if _, err := other.Restore(ctx, rec.ID, archive.RestoreInput{}); !errors.Is(err, archive.ErrWrongTarget) {
 		t.Fatalf("restore: %v", err)
 	}
-	if err := other.Delete(ctx, rec.ID); !errors.Is(err, archive.ErrWrongTarget) {
+	if err := other.Delete(ctx, rec.ID, archive.DeleteInput{}); !errors.Is(err, archive.ErrWrongTarget) {
 		t.Fatalf("delete: %v", err)
 	}
 	if !slices.Equal(before, left(r)) || r.src.Has(photoPath) {
@@ -225,7 +225,7 @@ func TestTamperedRecordCannotTouchOtherKeys(t *testing.T) {
 	data, _ := rec.Marshal()
 	r.src.Put(archive.RecordPath(rec.ID), data)
 	before := len(r.dst.Log())
-	if err := r.a.Delete(ctx, rec.ID); !errors.Is(err, archive.ErrBadRecord) {
+	if err := r.a.Delete(ctx, rec.ID, archive.DeleteInput{}); !errors.Is(err, archive.ErrBadRecord) {
 		t.Fatalf("delete: %v", err)
 	}
 	if _, err := r.a.Restore(ctx, rec.ID, archive.RestoreInput{}); !errors.Is(err, archive.ErrBadRecord) {
@@ -233,11 +233,11 @@ func TestTamperedRecordCannotTouchOtherKeys(t *testing.T) {
 	}
 	// A record filed under another id is refused too.
 	r.src.Put(archive.RecordPath(rec.ID), r.src.Data(archive.RecordPath(victim.ID)))
-	if err := r.a.Delete(ctx, rec.ID); !errors.Is(err, archive.ErrBadRecord) {
+	if err := r.a.Delete(ctx, rec.ID, archive.DeleteInput{}); !errors.Is(err, archive.ErrBadRecord) {
 		t.Fatalf("misfiled: %v", err)
 	}
 	for _, id := range []string{"../x", "", "records", strings.ToLower(victim.ID)} {
-		if err := r.a.Delete(ctx, id); !errors.Is(err, archive.ErrBadRecord) {
+		if err := r.a.Delete(ctx, id, archive.DeleteInput{}); !errors.Is(err, archive.ErrBadRecord) {
 			t.Errorf("id %q: %v", id, err)
 		}
 		if _, err := r.a.Thumbnail(ctx, id); !errors.Is(err, archive.ErrBadRecord) {
@@ -261,10 +261,10 @@ func TestDeletePurgesAndIsRetryable(t *testing.T) {
 			return nil
 		}
 		r.src.Before, r.dst.Before = hook, hook
-		err := r.a.Delete(ctx, rec.ID)
+		err := r.a.Delete(ctx, rec.ID, archive.DeleteInput{})
 		r.src.Before, r.dst.Before = nil, nil
 		if err != nil {
-			if err := r.a.Delete(ctx, rec.ID); err != nil {
+			if err := r.a.Delete(ctx, rec.ID, archive.DeleteInput{}); err != nil {
 				t.Fatalf("op %d: second try: %v", k, err)
 			}
 		}

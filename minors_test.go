@@ -161,7 +161,7 @@ func TestDescriptorRefusesQueryCredentials(t *testing.T) {
 			t.Fatal(err)
 		}
 		r.src.Put(archive.RecordPath(rec.ID), data)
-		refused("delete", r.a.Delete(ctx, rec.ID))
+		refused("delete", r.a.Delete(ctx, rec.ID, archive.DeleteInput{}))
 		if got := r.dst.Files(); !slices.Contains(got, rec.Target.Key) {
 			t.Errorf("delete %s: the copy went", endpoint)
 		}
@@ -188,7 +188,7 @@ func TestRescanReportsADamagedDriveRecord(t *testing.T) {
 // lock is held.
 func TestRecordThatMovedWhileWaitingIsRefused(t *testing.T) {
 	for name, act := range map[string]func(*rig, string) error{
-		"delete": func(r *rig, id string) error { return r.a.Delete(ctx, id) },
+		"delete": func(r *rig, id string) error { return r.a.Delete(ctx, id, archive.DeleteInput{}) },
 		"restore": func(r *rig, id string) error {
 			_, err := r.a.Restore(ctx, id, archive.RestoreInput{})
 			return err

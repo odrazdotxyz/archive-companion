@@ -50,14 +50,17 @@ descriptor is refused when connecting and in the manifest, and a record naming o
    A refused delete counts as changed. When a later run is finishing an earlier one, a changed file stays and so
    does the earlier record, whose verified copy holds the content as it was; the next run archives the file anew.
 
-Running `Archive` again after a failure finishes the job.
+Running `Archive` again after a failure finishes the job. The same happens for a restored file that is unchanged,
+at its noted path or the original one: the copy in the target is verified and the file removed, without an upload.
 
 ## Restore, delete, rescan
 
 - **Restore** never overwrites (`name (restored).ext`, then `(restored 2)` ..., only where a different file is in the
   way), reads the restored file back, and notes it in the drive record. The copy in the target, the records and the
   thumbnails **stay**. While the noted file is there, restoring again does nothing. It needs a writable drive only.
-- **Delete** removes every version of the original in the target, then the records and thumbnail.
+- **Delete** removes every version of the original in the target, then the records and thumbnails; never a file on
+  the drive. Told that the restored file stays (`KeepsFile`), it first checks that the file is there, and otherwise
+  deletes nothing (`ErrFileGone`).
 - **Rescan** recreates missing drive records from the target's copies, only for items whose original is complete in the
   target and absent from the drive. A copy of a file that a drive record already has (same checksum, size and
   original path) is not recorded a second time: it is reported as "already archived as <ID>"; of several copies
@@ -68,7 +71,7 @@ Running `Archive` again after a failure finishes the job.
 
 ## Limits
 
-- Archive, Restore, Delete and Rescan of one file take turns within a process. Across processes or devices the application
+- Archive, Restore, Delete and Rescan of one file or item take turns within a process. Across processes or devices the application
   must not run them on the same file at once; the library re-checks the record and the file just before removing
   anything, which narrows but cannot close that window.
 - A **drive key must belong to one drive only** (use `DriveKey(server, account, drive)`): drives sharing a key and a

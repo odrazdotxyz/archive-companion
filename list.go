@@ -161,8 +161,8 @@ func (a *Browser) Thumbnail(ctx context.Context, id string) (io.ReadCloser, erro
 	return a.src.FS.Read(ctx, ThumbPath(id), 0, -1)
 }
 
-// lockItem is load with the item's file locked: the record is read again once
-// the lock is held, as it may have gone while waiting.
+// lockItem is load with the item's file and the item locked: the record is read
+// again once the locks are held, as it may have gone while waiting.
 func (a *Archive) lockItem(ctx context.Context, id string) (Record, func(), error) {
 	rec, err := a.load(ctx, id)
 	if err != nil {
@@ -172,6 +172,13 @@ func (a *Archive) lockItem(ctx context.Context, id string) (Record, func(), erro
 	if err != nil {
 		return Record{}, nil, err
 	}
+	unlockID, err := a.lockID(ctx, id)
+	if err != nil {
+		unlock()
+		return Record{}, nil, err
+	}
+	unlockPath := unlock
+	unlock = func() { unlockID(); unlockPath() }
 	held := rec.OriginalPath
 	rec, err = a.load(ctx, id)
 	if err == nil && rec.OriginalPath != held {

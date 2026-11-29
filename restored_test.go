@@ -7,6 +7,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -282,5 +283,185 @@ func TestOnDriveReportsAnUnreadableFolder(t *testing.T) {
 	got, problems := r.a.OnDrive(ctx, recs)
 	if len(got) != 1 || len(problems) != 1 || problems[0].Path != "/a" {
 		t.Fatal(got, problems)
+	}
+}
+
+// writes counts the uploads of the original to the target.
+func writes(r *rig, key string) (n int) {
+	for _, s := range r.dst.Log() {
+		if s == "write "+key {
+			n++
+		}
+	}
+	return n
+}
+
+func TestArchiveAgainUploadsNothing(t *testing.T) {
+	for _, at := range []string{photoPath, beside} {
+		r, rec := archived(t)
+		if at == beside {
+			r.src.Put(photoPath, []byte("occupied"))
+		}
+		if got, err := r.a.Restore(ctx, rec.ID, archive.RestoreInput{}); err != nil || got.Path != at {
+			t.Fatal(got, err)
+		}
+		again, err := r.a.Archive(ctx, at, archive.ArchiveInput{})
+		if err != nil || again.ID != rec.ID || again.Restored != nil || again.OriginalPath != photoPath {
+			t.Fatalf("%s: %+v %v", at, again, err)
+		}
+		if r.src.Has(at) || writes(r, rec.Target.Key) != 1 {
+			t.Fatal(at, r.src.Files(), r.dst.Log())
+		}
+		if got := only(t, r); got.Restored != nil {
+			t.Fatalf("%s: the note stays: %+v", at, got.Restored)
+		}
+		kept(t, r, rec)
+	}
+}
+
+// A file identical to the original, back at the original path while the restored
+// one is beside it: archiving it leaves the note about the other file.
+func TestArchiveAtTheOriginalPathKeepsTheNoteOfAnotherFile(t *testing.T) {
+	r, rec := archived(t)
+	r.src.Put(photoPath, []byte("occupied"))
+	if _, err := r.a.Restore(ctx, rec.ID, archive.RestoreInput{}); err != nil {
+		t.Fatal(err)
+	}
+	r.src.Put(photoPath, r.photo)
+	if _, err := r.a.Archive(ctx, photoPath, archive.ArchiveInput{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := onDrive(t, r); got[rec.ID] != beside {
+		t.Fatal(got)
+	}
+}
+
+func TestArchiveOfAnEditedRestoredFileIsANewItem(t *testing.T) {
+	r, rec := restored(t)
+	r.src.Put(photoPath, pngBytes(30, 30))
+	again, err := r.a.Archive(ctx, photoPath, archive.ArchiveInput{})
+	if err != nil || again.ID == rec.ID {
+		t.Fatal(again.ID, err)
+	}
+	if len(r.records()) != 2 || !bytes.Equal(r.dst.Data(rec.Target.Key), r.photo) {
+		t.Fatal(left(r))
+	}
+}
+
+func TestArchiveAgainWithADamagedCopyUploadsAgain(t *testing.T) {
+	r, rec := archived(t)
+	r.src.Put(photoPath, []byte("occupied"))
+	if _, err := r.a.Restore(ctx, rec.ID, archive.RestoreInput{}); err != nil {
+		t.Fatal(err)
+	}
+	r.dst.Corrupt(rec.Target.Key)
+	again, err := r.a.Archive(ctx, beside, archive.ArchiveInput{})
+	if err != nil || again.ID == rec.ID || !bytes.Equal(r.dst.Data(again.Target.Key), r.photo) {
+		t.Fatal(again.ID, err)
+	}
+}
+
+func TestDeleteLeavesTheRestoredFile(t *testing.T) {
+	r, rec := restored(t)
+	if err := r.a.Delete(ctx, rec.ID, archive.DeleteInput{KeepsFile: true}); err != nil {
+		t.Fatal(err)
+	}
+	if l := left(r); len(l) != 0 || !bytes.Equal(r.src.Data(photoPath), r.photo) {
+		t.Fatal(l, r.src.Files())
+	}
+}
+
+func TestDeleteToldTheFileStaysRefusesWhenItDoesNot(t *testing.T) {
+	for name, prepare := range map[string]func(t *testing.T) (*rig, archive.Record){
+		"never restored": archived,
+		"file deleted": func(t *testing.T) (*rig, archive.Record) {
+			r, rec := restored(t)
+			_ = r.src.Delete(ctx, photoPath, false)
+			return r, rec
+		},
+		"file edited": func(t *testing.T) (*rig, archive.Record) {
+			r, rec := restored(t)
+			r.src.Put(photoPath, []byte("edited"))
+			return r, rec
+		},
+	} {
+		r, rec := prepare(t)
+		before := left(r)
+		err := r.a.Delete(ctx, rec.ID, archive.DeleteInput{KeepsFile: true})
+		if !errors.Is(err, archive.ErrFileGone) || !slices.Equal(before, left(r)) {
+			t.Errorf("%s: %v, %v", name, err, left(r))
+		}
+		if err := r.a.Delete(ctx, rec.ID, archive.DeleteInput{}); err != nil || r.dst.Data(rec.Target.Key) != nil {
+			t.Errorf("%s: plain delete: %v", name, err)
+		}
+	}
+	r, rec := restored(t)
+	before := left(r)
+	r.src.Before = func(op, p string) error {
+		if op == "stat" && p == photoPath {
+			return errors.New("offline")
+		}
+		return nil
+	}
+	err := r.a.Delete(ctx, rec.ID, archive.DeleteInput{KeepsFile: true})
+	r.src.Before = nil
+	if err == nil || errors.Is(err, archive.ErrFileGone) || !slices.Equal(before, left(r)) {
+		t.Fatal(err, left(r))
+	}
+}
+
+// Deleting a backup while the restored file, under another name, is archived
+// again: the content must survive either way.
+func TestDeleteWaitsForAnArchiveOfTheRestoredFile(t *testing.T) {
+	r, rec := archived(t)
+	r.src.Put(photoPath, []byte("occupied"))
+	if _, err := r.a.Restore(ctx, rec.ID, archive.RestoreInput{}); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	r.src.Before = func(op, p string) error {
+		if op == "deletematch" && p == beside {
+			r.src.Before = nil
+			go func() { done <- r.a.Delete(ctx, rec.ID, archive.DeleteInput{KeepsFile: true}) }()
+			select {
+			case err := <-done:
+				done <- err
+			case <-time.After(300 * time.Millisecond):
+			}
+		}
+		return nil
+	}
+	if _, err := r.a.Archive(ctx, beside, archive.ArchiveInput{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; !errors.Is(err, archive.ErrFileGone) {
+		t.Fatalf("delete: %v", err)
+	}
+	if !somewhere(r) {
+		t.Fatal("the photo is nowhere", r.src.Files(), r.dst.Files())
+	}
+}
+
+func TestDeleteAndArchiveOfARestoredCopyCannotLoseIt(t *testing.T) {
+	for i := range 200 {
+		r := newRig(t, archive.VerifyChecksum)
+		r.photo = pngBytes(8, 4)
+		r.src.Put(photoPath, r.photo)
+		rec, err := r.a.Archive(ctx, photoPath, archive.ArchiveInput{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.src.Put(photoPath, []byte("occupied"))
+		if _, err := r.a.Restore(ctx, rec.ID, archive.RestoreInput{}); err != nil {
+			t.Fatal(err)
+		}
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() { defer wg.Done(); _ = r.a.Delete(ctx, rec.ID, archive.DeleteInput{KeepsFile: true}) }()
+		go func() { defer wg.Done(); _, _ = r.a.Archive(ctx, beside, archive.ArchiveInput{}) }()
+		wg.Wait()
+		if !somewhere(r) {
+			t.Fatalf("round %d: the photo is nowhere: %v %v", i, r.src.Files(), r.dst.Files())
+		}
 	}
 }

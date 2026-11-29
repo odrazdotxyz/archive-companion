@@ -8,9 +8,17 @@ import (
 	odraz "github.com/odrazdotxyz/odraz-go-sdk"
 )
 
+// DeleteInput is what the caller may add to Delete.
+type DeleteInput struct {
+	// KeepsFile says the user was told that a restored file stays on the drive:
+	// if it is not there, nothing is deleted and the error is ErrFileGone.
+	KeepsFile bool
+}
+
 // Delete removes an archived item for good: every version of its original in the
-// target, then its records and thumbnail. After a failure it can be run again.
-func (a *Archive) Delete(ctx context.Context, id string) error {
+// target, then its records and thumbnails. A restored file on the drive is never
+// touched. After a failure it can be run again.
+func (a *Archive) Delete(ctx context.Context, id string, in DeleteInput) error {
 	if err := a.writable(); err != nil {
 		return err
 	}
@@ -24,10 +32,32 @@ func (a *Archive) Delete(ctx context.Context, id string) error {
 		return err
 	}
 	defer unlock()
+	if in.KeepsFile {
+		if err := a.fileStays(ctx, rec); err != nil {
+			return err
+		}
+	}
 	if err := a.purgeCopy(ctx, rec); err != nil {
 		return fmt.Errorf("archive: delete %s: %w", id, err)
 	}
 	return a.removeDriveRecord(ctx, id)
+}
+
+// fileStays checks that the restored file of rec is on the drive.
+func (a *Archive) fileStays(ctx context.Context, rec Record) error {
+	if rec.Restored == nil {
+		return ErrFileGone
+	}
+	st, err := a.src.FS.Stat(ctx, rec.Restored.Path)
+	switch {
+	case errors.Is(err, odraz.ErrNotFound):
+		return ErrFileGone
+	case err != nil:
+		return fmt.Errorf("archive: delete %s: looking for the file: %w", rec.ID, err)
+	case !rec.RestoredAs(st):
+		return ErrFileGone
+	}
+	return nil
 }
 
 // purgeCopy removes everything the target holds of an item. The record there

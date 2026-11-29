@@ -18,6 +18,13 @@ type fileLock struct {
 	users int
 }
 
+// lockID takes the item's own lock. A restored file may be at another path than
+// the original, so a path lock alone does not keep an item's operations apart.
+// It is taken after a path lock, never before one, and no path begins like it.
+func (a *Archive) lockID(ctx context.Context, id string) (unlock func(), err error) {
+	return a.lock(ctx, "\x01"+id)
+}
+
 // lock waits for the file at path of the drive and returns how to release it.
 func (a *Archive) lock(ctx context.Context, path string) (unlock func(), err error) {
 	key := a.src.DriveKey + "\x00" + path
