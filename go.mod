@@ -4,7 +4,7 @@ go 1.26.0
 
 require (
 	github.com/minio/minio-go/v7 v7.4.1
-	github.com/odrazdotxyz/odraz-go-sdk v0.0.0-20261127092427-e58b0d8cd38f
+	github.com/odrazdotxyz/odraz-go-sdk v0.0.0-20261127163620-b35c36b864f4
 	github.com/oklog/ulid/v2 v2.1.2
 	github.com/rwcarlsen/goexif v0.0.0-20190401172101-9e8deecbddbd
 	golang.org/x/image v0.48.0
