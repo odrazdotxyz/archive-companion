@@ -22,8 +22,14 @@ verifies and purges `/odraz/.check-<ID>` to try the target before it is used.
 ## Record
 
 `version` (1), `id`, `target` {`endpoint`, `bucket`, `prefix`, `key`}, `sha256`, `size`, `mime`, `originalPath`,
-`modTime`, `takenAt`, `width`, `height`, `thumb` {`file`, `w`, `h`, `placeholder`}, `archivedAt`, `rebuilt`.
+`modTime`, `takenAt`, `width`, `height`, `thumb` {`file`, `w`, `h`, `placeholder`}, `archivedAt`, `rebuilt`,
+`restored` {`path`, `size`, `etag`, `modTime`}.
 Unknown top-level fields are kept. A record never holds credentials.
+
+`restored` is on the drive record only. It notes the file a restore left there. The item counts as **on the drive**
+while the file at `path` still has that size and ETag (without ETags: that modification time); otherwise, and whenever
+it cannot be told, it does not. A note with a path that is not a clean path outside `/.odraz`, or with another size
+than the item's, is ignored.
 
 Records are **untrusted input**. A record is refused unless its id is a ULID matching its file name, `originalPath` is
 a clean path outside `/.odraz` (in any case of letters), `target.key` is exactly the item's own object, and the thumbnail name is its own.
@@ -48,8 +54,9 @@ Running `Archive` again after a failure finishes the job.
 
 ## Restore, delete, rescan
 
-- **Restore** never overwrites (`name (restored).ext`, then `(restored 2)` ...), reads the restored file back, and only
-  then removes the copy in the target (unless `KeepCopy`).
+- **Restore** never overwrites (`name (restored).ext`, then `(restored 2)` ..., only where a different file is in the
+  way), reads the restored file back, and notes it in the drive record. The copy in the target, the records and the
+  thumbnails **stay**. While the noted file is there, restoring again does nothing. It needs a writable drive only.
 - **Delete** removes every version of the original in the target, then the records and thumbnail.
 - **Rescan** recreates missing drive records from the target's copies, only for items whose original is complete in the
   target and absent from the drive. A copy of a file that a drive record already has (same checksum, size and

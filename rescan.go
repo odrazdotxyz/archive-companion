@@ -163,7 +163,7 @@ func (a *Archive) rebuild(ctx context.Context, id, p string, archivedAs map[cont
 	case err != nil && !errors.Is(err, odraz.ErrNotFound):
 		return nil, "", err
 	}
-	r.Rebuilt = true
+	r.Rebuilt, r.Restored = true, nil
 	if err := a.createDriveRecord(ctx, &r); errors.Is(err, odraz.ErrExists) {
 		return nil, "", nil // written meanwhile, so already known
 	} else if err != nil {

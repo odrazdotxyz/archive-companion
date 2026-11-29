@@ -291,10 +291,9 @@ func roundTrip(t *testing.T, src files.FS) {
 		if !bytes.Equal(content(t, src, p), data[p]) {
 			t.Fatalf("%s: restored content differs", p)
 		}
-		gone(t, dst, records[p].Target.Key)
 	}
-	if list, _, _ := a.List(ctx); len(list) != 0 {
-		t.Fatalf("still listed: %d", len(list))
+	if list, _, _ := a.List(ctx); len(list) != 2 {
+		t.Fatalf("listed: %d", len(list))
 	}
 
 	// The manifest, if the drive has none of its own.

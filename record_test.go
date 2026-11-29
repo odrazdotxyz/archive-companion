@@ -101,3 +101,39 @@ func TestParseRejects(t *testing.T) {
 		}
 	}
 }
+
+func TestRestoredNoteRoundTripAndHostileNote(t *testing.T) {
+	rec := sample(archive.NewID(time.Now()))
+	rec.Restored = &archive.Restored{Path: "/Pictures/back.jpg", Size: rec.Size, ETag: "e1", ModTime: time.Date(2026, 1, 2, 3, 4, 5, 6, time.UTC)}
+	parse := func(r archive.Record) archive.Record {
+		t.Helper()
+		data, err := r.Marshal()
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := archive.ParseRecord(data, dk)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if got := parse(rec); got.Restored == nil || *got.Restored != *rec.Restored || got.Extra["restored"] != nil {
+		t.Fatalf("%+v", got.Restored)
+	}
+	for _, p := range []string{"", "/", "../x", "/.odraz/x", "/.ODRAZ/x", "relative"} {
+		bad := rec
+		bad.Restored = &archive.Restored{Path: p, Size: rec.Size, ETag: "e1"}
+		if got := parse(bad); got.Restored != nil || got.Extra["restored"] != nil {
+			t.Errorf("%q kept", p)
+		}
+	}
+	bad := rec
+	bad.Restored = &archive.Restored{Path: "/x.jpg", Size: rec.Size + 1, ETag: "e1"}
+	if parse(bad).Restored != nil {
+		t.Error("another size kept")
+	}
+	rec.Restored = nil
+	if parse(rec).Restored != nil {
+		t.Error("a note from nowhere")
+	}
+}

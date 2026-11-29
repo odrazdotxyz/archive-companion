@@ -36,8 +36,8 @@ func TestArchiveAndRestoreOfTheSameFileCannotLoseIt(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	started := false
-	r.dst.Before = func(op, p string) error {
-		if op == "purge" && p == rec.Target.Key && !started {
+	r.src.Before = func(op, p string) error {
+		if op == "write" && p == archive.RecordPath(rec.ID) && !started {
 			started = true
 			go func() { _, err := other.Archive(ctx, photoPath, archive.ArchiveInput{}); done <- err }()
 			select { // give it the chance to run into the restore

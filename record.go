@@ -40,6 +40,28 @@ type Thumb struct {
 	Placeholder bool   `json:"placeholder,omitempty"`
 }
 
+// Restored notes the file a restore left on the drive. It stands only while the
+// file is still that version.
+type Restored struct {
+	Path    string    `json:"path"`
+	Size    int64     `json:"size"`
+	ETag    string    `json:"etag,omitempty"`
+	ModTime time.Time `json:"modTime"`
+}
+
+// RestoredAs reports whether e, the file now at the noted path, is the version
+// that was restored. Where that cannot be told, it is not.
+func (r Record) RestoredAs(e files.Entry) bool {
+	n := r.Restored
+	switch {
+	case n == nil || e.IsDir || e.Size != n.Size:
+		return false
+	case n.ETag != "" || e.ETag != "":
+		return n.ETag == e.ETag
+	}
+	return !n.ModTime.IsZero() && n.ModTime.Equal(e.ModTime)
+}
+
 // Record describes one archived item.
 type Record struct {
 	Version      int          `json:"version"`
@@ -57,12 +79,15 @@ type Record struct {
 	ArchivedAt   time.Time    `json:"archivedAt"`
 	// Rebuilt marks a record recreated from the target's copy by Rescan.
 	Rebuilt bool `json:"rebuilt,omitempty"`
+	// Restored is set on the drive record once the item has been restored. The
+	// target's record never has it.
+	Restored *Restored `json:"restored,omitempty"`
 	// Extra holds fields this version does not know; they are written back.
 	Extra map[string]json.RawMessage `json:"-"`
 }
 
 var recordFields = []string{"version", "id", "target", "sha256", "size", "mime", "originalPath", "modTime",
-	"takenAt", "width", "height", "thumb", "archivedAt", "rebuilt"}
+	"takenAt", "width", "height", "thumb", "archivedAt", "rebuilt", "restored"}
 
 var (
 	driveKeyRE = regexp.MustCompile(`^[a-z0-9-]{1,64}$`)
@@ -117,6 +142,11 @@ func ParseRecord(data []byte, driveKey string) (Record, error) {
 		return bad("checksum")
 	case r.Size < 0:
 		return bad("size %d", r.Size)
+	}
+	// A note that cannot be about this item's file is dropped: the item is then
+	// simply not on the drive.
+	if n := r.Restored; n != nil && (!validPath(n.Path) || n.Size != r.Size) {
+		r.Restored = nil
 	}
 	var all map[string]json.RawMessage
 	if err := json.Unmarshal(data, &all); err != nil {

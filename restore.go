@@ -1,6 +1,7 @@
 package archive
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -16,27 +17,25 @@ import (
 
 // RestoreInput is what the caller may add to Restore.
 type RestoreInput struct {
-	// KeepCopy leaves the original in the target.
-	KeepCopy bool
 	Progress func(s Stage, done, total int64)
 }
 
 // RestoreResult says where a restored file is.
 type RestoreResult struct {
-	Path     string
-	CopyKept bool
+	Path string
 }
 
 // maxNames is how many "(restored N)" names are tried.
 const maxNames = 100
 
 // Restore brings the item id back to where it was, or beside whatever is there
-// now: it never overwrites a file. The copy in the target is removed only after
-// the restored file has been read back and found right.
+// now: it never overwrites a file. The copy in the target stays, as a backup,
+// and the drive record notes the restored file once it has been read back and
+// found right. While that file is still there, restoring again does nothing.
 func (a *Archive) Restore(ctx context.Context, id string, in RestoreInput) (RestoreResult, error) {
 	none := RestoreResult{}
-	if a.src.FS.Capabilities().ReadOnly || (!in.KeepCopy && a.dst.FS.Capabilities().ReadOnly) {
-		return none, fmt.Errorf("archive: restore needs a writable drive and target: %w", odraz.ErrPermission)
+	if a.src.FS.Capabilities().ReadOnly {
+		return none, fmt.Errorf("archive: restore needs a writable drive: %w", odraz.ErrPermission)
 	}
 	rec, unlock, err := a.lockItem(ctx, id)
 	if err != nil {
@@ -48,31 +47,48 @@ func (a *Archive) Restore(ctx context.Context, id string, in RestoreInput) (Rest
 			in.Progress(s, done, total)
 		}
 	}
+	if rec.Restored != nil {
+		st, err := a.src.FS.Stat(ctx, rec.Restored.Path)
+		switch {
+		case err == nil && rec.RestoredAs(st):
+			return RestoreResult{Path: rec.Restored.Path}, nil
+		case err != nil && !errors.Is(err, odraz.ErrNotFound):
+			return none, err
+		}
+	}
 	dest, found, err := a.destination(ctx, rec)
 	if err != nil {
 		return none, err
 	}
 	if found == nil {
-		if err := a.bringBack(ctx, rec, dest, progress); err != nil {
+		if found, err = a.bringBack(ctx, rec, dest, progress); err != nil {
 			return none, err
 		}
 	}
-	if !in.KeepCopy {
-		progress(Removing, 0, 0)
-		// Last look: the copy goes only while the restored file is there, and a
-		// file that was found in place is still the one that was read.
-		now, err := a.src.FS.Stat(ctx, dest)
-		if err != nil || now.IsDir || now.Size != rec.Size || (found != nil && !unchanged(*found, now)) {
-			return none, fmt.Errorf("%w: %s changed before its copy could be removed: %w", ErrNotVerified, dest, errors.Join(err, ErrSourceChanged))
-		}
-		if err := a.purgeCopy(ctx, rec); err != nil {
-			return none, fmt.Errorf("archive: %s is restored, but its copy could not be removed: %w", dest, err)
-		}
+	progress(Saving, 0, 0)
+	// Last look: what is noted is the file whose content was read.
+	now, err := a.src.FS.Stat(ctx, dest)
+	if err != nil || !unchanged(*found, now) {
+		return none, fmt.Errorf("%w: %s changed while it was being checked: %w", ErrNotVerified, dest, errors.Join(err, ErrSourceChanged))
 	}
-	if err := a.removeDriveRecord(ctx, id); err != nil {
-		return none, fmt.Errorf("archive: %s is restored, but its record could not be removed: %w", dest, err)
+	// Another device may have deleted the item meanwhile: it is not brought back.
+	if _, err := a.src.FS.Stat(ctx, RecordPath(id)); err != nil {
+		return none, fmt.Errorf("archive: %s is restored, but the record of the item went away: %w", dest, err)
 	}
-	return RestoreResult{Path: dest, CopyKept: in.KeepCopy}, nil
+	rec.Restored = &Restored{Path: dest, Size: now.Size, ETag: now.ETag, ModTime: now.ModTime.UTC()}
+	if err := a.writeNote(ctx, rec); err != nil {
+		return none, fmt.Errorf("archive: %s is restored, but that could not be noted: %w", dest, err)
+	}
+	return RestoreResult{Path: dest}, nil
+}
+
+// writeNote stores the drive record with its note changed.
+func (a *Archive) writeNote(ctx context.Context, rec Record) error {
+	data, err := rec.Marshal()
+	if err != nil {
+		return err
+	}
+	return a.src.FS.Write(ctx, RecordPath(rec.ID), bytes.NewReader(data), files.WriteOptions{Size: int64(len(data)), Overwrite: true})
 }
 
 // destination picks the path to restore to. found is set if the file is already
@@ -114,16 +130,17 @@ func (a *Archive) destination(ctx context.Context, rec Record) (p string, found 
 	return "", nil, fmt.Errorf("archive: no free name beside %s: %w", rec.OriginalPath, odraz.ErrExists)
 }
 
-// bringBack streams the item to dest, which does not exist, and verifies it.
-func (a *Archive) bringBack(ctx context.Context, rec Record, dest string, progress func(Stage, int64, int64)) error {
+// bringBack streams the item to dest, which does not exist, and verifies it. It
+// returns the file as it was before it was read back.
+func (a *Archive) bringBack(ctx context.Context, rec Record, dest string, progress func(Stage, int64, int64)) (*files.Entry, error) {
 	if dir := path.Dir(dest); dir != "/" {
 		if err := a.src.FS.Mkdir(ctx, dir); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	rc, err := a.dst.FS.Read(ctx, rec.Target.Key, 0, -1)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer rc.Close()
 	// remove undoes a write that succeeded: dest is this call's file then.
@@ -142,21 +159,25 @@ func (a *Archive) bringBack(ctx context.Context, rec Record, dest string, progre
 		// Nothing is removed: after a failed write there is no telling whose
 		// file is at dest (not every server refuses a second writer). What may
 		// be left of ours is stepped around by the next try.
-		return err
+		return nil, err
 	}
 	if hex.EncodeToString(got.Sum(nil)) != rec.SHA256 {
 		remove()
-		return fmt.Errorf("%w: the copy in the target is not the file that was archived", ErrNotVerified)
+		return nil, fmt.Errorf("%w: the copy in the target is not the file that was archived", ErrNotVerified)
 	}
 	progress(Verifying, 0, rec.Size)
+	st, err := a.src.FS.Stat(ctx, dest)
+	if err != nil {
+		return nil, fmt.Errorf("%w: looking at %s: %w", ErrNotVerified, dest, err)
+	}
 	sum, n, err := hashFile(ctx, a.src.FS, dest, nil)
 	if err != nil {
 		// Unknown, not wrong: the file stays, and the next try checks it.
-		return fmt.Errorf("%w: reading back %s: %w", ErrNotVerified, dest, err)
+		return nil, fmt.Errorf("%w: reading back %s: %w", ErrNotVerified, dest, err)
 	}
 	if sum != rec.SHA256 || n != rec.Size {
 		remove()
-		return fmt.Errorf("%w: %s was not written correctly", ErrNotVerified, dest)
+		return nil, fmt.Errorf("%w: %s was not written correctly", ErrNotVerified, dest)
 	}
-	return nil
+	return &st, nil
 }

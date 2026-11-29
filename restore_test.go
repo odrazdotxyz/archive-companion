@@ -39,18 +39,13 @@ func left(r *rig) []string {
 func TestRestoreToOriginalPath(t *testing.T) {
 	r, rec := archived(t)
 	got, err := r.a.Restore(ctx, rec.ID, archive.RestoreInput{})
-	if err != nil || got.Path != photoPath || got.CopyKept {
+	if err != nil || got.Path != photoPath {
 		t.Fatalf("%+v %v", got, err)
 	}
 	if !bytes.Equal(r.src.Data(photoPath), r.photo) {
 		t.Fatal("content differs")
 	}
-	if l := left(r); len(l) != 0 {
-		t.Errorf("left: %v", l)
-	}
-	if r.dst.Has("/odraz/" + dk + "/" + rec.ID) {
-		t.Error("the item folder stays in the target")
-	}
+	kept(t, r, rec)
 }
 
 func TestRestoreCreatesMissingFolders(t *testing.T) {
@@ -156,9 +151,10 @@ func TestRestoreFailedReadBackKeepsObjectAndRecord(t *testing.T) {
 	}
 	r.src.Before = nil
 	got, err := r.a.Restore(ctx, rec.ID, archive.RestoreInput{})
-	if err != nil || got.Path != photoPath || len(left(r)) != 0 {
+	if err != nil || got.Path != photoPath {
 		t.Fatalf("second try: %+v %v %v", got, err, left(r))
 	}
+	kept(t, r, rec)
 }
 
 func TestRestoreResumesAfterEachFailure(t *testing.T) {
@@ -186,7 +182,10 @@ func TestRestoreResumesAfterEachFailure(t *testing.T) {
 		if !bytes.Equal(r.src.Data(photoPath), r.photo) && !bytes.Equal(r.dst.Data(rec.Target.Key), r.photo) {
 			t.Fatalf("failing %s: the photo is nowhere", failed)
 		}
-		if err != nil && r.src.Has(archive.RecordPath(rec.ID)) {
+		if !r.src.Has(archive.RecordPath(rec.ID)) || !bytes.Equal(r.dst.Data(rec.Target.Key), r.photo) {
+			t.Fatalf("failing %s: the copy or its record is gone", failed)
+		}
+		if err != nil {
 			if _, err := r.a.Restore(ctx, rec.ID, archive.RestoreInput{}); err != nil {
 				t.Fatalf("failing %s: second try: %v", failed, err)
 			}
@@ -194,14 +193,6 @@ func TestRestoreResumesAfterEachFailure(t *testing.T) {
 		if !bytes.Equal(r.src.Data(photoPath), r.photo) || r.src.Has("/Fotos/Köln/IMG 1 (restored).png") {
 			t.Fatalf("failing %s: %v", failed, r.src.Files())
 		}
-	}
-}
-
-func TestRestoreKeepCopy(t *testing.T) {
-	r, rec := archived(t)
-	got, err := r.a.Restore(ctx, rec.ID, archive.RestoreInput{KeepCopy: true})
-	if err != nil || !got.CopyKept || !bytes.Equal(r.dst.Data(rec.Target.Key), r.photo) || r.dst.Data(archive.BucketRecordPath(dk, rec.ID)) == nil || r.src.Has(archive.RecordPath(rec.ID)) {
-		t.Fatalf("%+v %v %v", got, err, left(r))
 	}
 }
 

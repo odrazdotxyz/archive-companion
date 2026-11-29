@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"path"
 	"slices"
 	"strings"
 	"sync"
@@ -116,6 +118,40 @@ func (a *Browser) readSmall(ctx context.Context, fs files.FS, p string) ([]byte,
 // picture was taken, else the file's). Records that cannot be used are returned
 // as problems.
 func (a *Browser) List(ctx context.Context) ([]Record, []Problem, error) { return a.records(ctx) }
+
+// OnDrive says which of the records have their restored file on the drive, as
+// item id to path. Each folder is listed once. A folder that cannot be listed is
+// a problem, and its items count as not there.
+func (a *Browser) OnDrive(ctx context.Context, records []Record) (map[string]string, []Problem) {
+	folders := map[string][]Record{}
+	for _, r := range records {
+		if r.Restored != nil {
+			dir := path.Dir(r.Restored.Path)
+			folders[dir] = append(folders[dir], r)
+		}
+	}
+	found := map[string]string{}
+	var problems []Problem
+	for _, dir := range slices.Sorted(maps.Keys(folders)) {
+		entries, err := a.src.FS.List(ctx, dir)
+		if err != nil {
+			if !errors.Is(err, odraz.ErrNotFound) {
+				problems = append(problems, Problem{dir, err})
+			}
+			continue
+		}
+		byName := make(map[string]files.Entry, len(entries))
+		for _, e := range entries {
+			byName[e.Name] = e
+		}
+		for _, r := range folders[dir] {
+			if e, ok := byName[path.Base(r.Restored.Path)]; ok && r.RestoredAs(e) {
+				found[r.ID] = r.Restored.Path
+			}
+		}
+	}
+	return found, problems
+}
 
 // Thumbnail returns the thumbnail (a JPEG) of the item id.
 func (a *Browser) Thumbnail(ctx context.Context, id string) (io.ReadCloser, error) {

@@ -30,7 +30,7 @@ func TestRescanRebuilds(t *testing.T) {
 		t.Fatalf("%+v %v", got, err)
 	}
 	recs, _, _ := r.a.List(ctx)
-	if len(recs) != 1 || !recs[0].Rebuilt || recs[0].Thumb.Placeholder || recs[0].SHA256 != rec.SHA256 || recs[0].OriginalPath != photoPath || !r.src.Has(archive.ThumbPath(rec.ID)) {
+	if len(recs) != 1 || !recs[0].Rebuilt || recs[0].Restored != nil || recs[0].Thumb.Placeholder || recs[0].SHA256 != rec.SHA256 || recs[0].OriginalPath != photoPath || !r.src.Has(archive.ThumbPath(rec.ID)) {
 		t.Fatalf("%+v", recs)
 	}
 	// And the rebuilt item restores.
