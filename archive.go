@@ -314,6 +314,7 @@ func (a *Archive) resumeItem(ctx context.Context, id, p string, st files.Entry, 
 	if !unchanged(st, now) {
 		return Record{}, false, fmt.Errorf("%w: %s", ErrSourceChanged, p)
 	}
+	a.backfillThumb(ctx, rec)
 	progress(Removing, 0, 0)
 	// The record is why the file may go: it must still be there (another
 	// device may have deleted the item meanwhile).
@@ -333,6 +334,26 @@ func (a *Archive) resumeItem(ctx context.Context, id, p string, st files.Entry, 
 		}
 	}
 	return rec, true, nil
+}
+
+// backfillThumb gives the target the thumbnail of an item archived without one
+// there, best effort. A placeholder is not worth storing.
+func (a *Archive) backfillThumb(ctx context.Context, rec Record) {
+	if rec.Thumb.Placeholder {
+		return
+	}
+	if _, err := a.dst.FS.Stat(ctx, BucketThumbPath(a.src.DriveKey, rec.ID)); !errors.Is(err, odraz.ErrNotFound) {
+		return
+	}
+	rc, err := a.src.FS.Read(ctx, ThumbPath(rec.ID), 0, -1)
+	if err != nil {
+		return
+	}
+	defer rc.Close()
+	data, err := io.ReadAll(io.LimitReader(rc, storedThumbLimit+1))
+	if err == nil && len(data) <= storedThumbLimit {
+		a.writeBucketThumb(ctx, rec.ID, data)
+	}
 }
 
 // offeredThumbnail is the caller's image or the server's preview, if usable.

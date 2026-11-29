@@ -11,8 +11,11 @@ import (
 // DeleteInput is what the caller may add to Delete.
 type DeleteInput struct {
 	// KeepsFile says the user was told that a restored file stays on the drive:
-	// if it is not there, nothing is deleted and the error is ErrFileGone.
+	// the file is read, and if it is not there with the item's content, nothing
+	// is deleted and the error is ErrFileGone.
 	KeepsFile bool
+	// Progress is told when that file is being read (Verifying).
+	Progress func(s Stage, done, total int64)
 }
 
 // Delete removes an archived item for good: every version of its original in the
@@ -33,6 +36,9 @@ func (a *Archive) Delete(ctx context.Context, id string, in DeleteInput) error {
 	}
 	defer unlock()
 	if in.KeepsFile {
+		if in.Progress != nil {
+			in.Progress(Verifying, 0, rec.Size)
+		}
 		if err := a.fileStays(ctx, rec); err != nil {
 			return err
 		}
@@ -43,18 +49,36 @@ func (a *Archive) Delete(ctx context.Context, id string, in DeleteInput) error {
 	return a.removeDriveRecord(ctx, id)
 }
 
-// fileStays checks that the restored file of rec is on the drive.
+// fileStays checks that the restored file of rec is on the drive: it is the
+// noted version, and its content is the item's. A version marker alone is not
+// enough to give up the only other copy for.
 func (a *Archive) fileStays(ctx context.Context, rec Record) error {
 	if rec.Restored == nil {
 		return ErrFileGone
 	}
-	st, err := a.src.FS.Stat(ctx, rec.Restored.Path)
-	switch {
-	case errors.Is(err, odraz.ErrNotFound):
+	p := rec.Restored.Path
+	unsure := func(err error) error {
+		if errors.Is(err, odraz.ErrNotFound) {
+			return ErrFileGone
+		}
+		return fmt.Errorf("archive: delete %s: looking at the file: %w", rec.ID, err)
+	}
+	st, err := a.src.FS.Stat(ctx, p)
+	if err != nil {
+		return unsure(err)
+	}
+	if !rec.RestoredAs(st) {
 		return ErrFileGone
-	case err != nil:
-		return fmt.Errorf("archive: delete %s: looking for the file: %w", rec.ID, err)
-	case !rec.RestoredAs(st):
+	}
+	sum, n, err := hashFile(ctx, a.src.FS, p, nil)
+	if err != nil {
+		return unsure(err)
+	}
+	now, err := a.src.FS.Stat(ctx, p)
+	if err != nil {
+		return unsure(err)
+	}
+	if sum != rec.SHA256 || n != rec.Size || !unchanged(st, now) {
 		return ErrFileGone
 	}
 	return nil

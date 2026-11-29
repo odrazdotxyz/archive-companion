@@ -51,16 +51,19 @@ descriptor is refused when connecting and in the manifest, and a record naming o
    does the earlier record, whose verified copy holds the content as it was; the next run archives the file anew.
 
 Running `Archive` again after a failure finishes the job. The same happens for a restored file that is unchanged,
-at its noted path or the original one: the copy in the target is verified and the file removed, without an upload.
+at its noted path or the original one: the copy in the target is verified and the file removed, without an upload. A
+thumbnail missing from the target is stored then, unless it is a placeholder.
 
 ## Restore, delete, rescan
 
 - **Restore** never overwrites (`name (restored).ext`, then `(restored 2)` ..., only where a different file is in the
   way), reads the restored file back, and notes it in the drive record. The copy in the target, the records and the
   thumbnails **stay**. While the noted file is there, restoring again does nothing. It needs a writable drive only.
+  A file whose version changes while it is checked is read again, up to three times. A "(restored)" name that another
+  operation of the process is working on is passed over.
 - **Delete** removes every version of the original in the target, then the records and thumbnails; never a file on
-  the drive. Told that the restored file stays (`KeepsFile`), it first checks that the file is there, and otherwise
-  deletes nothing (`ErrFileGone`).
+  the drive. Told that the restored file stays (`KeepsFile`), it first reads that file, and unless it is the noted
+  version with the item's content, deletes nothing (`ErrFileGone`).
 - **Rescan** recreates missing drive records from the target's copies, only for items whose original is complete in the
   target and absent from the drive. A copy of a file that a drive record already has (same checksum, size and
   original path) is not recorded a second time: it is reported as "already archived as <ID>"; of several copies

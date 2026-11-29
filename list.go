@@ -77,7 +77,8 @@ func (a *Browser) records(ctx context.Context) ([]Record, []Problem, error) {
 		a.mu.Lock()
 		c, ok := a.cache[e.Name]
 		a.mu.Unlock()
-		if !ok || c.version != fileVersion(e) {
+		// Without an ETag a change within the clock's grain would go unseen.
+		if !ok || e.ETag == "" || c.version != fileVersion(e) {
 			data, err := a.readSmall(ctx, a.src.FS, p)
 			if errors.Is(err, odraz.ErrNotFound) {
 				continue // removed meanwhile
